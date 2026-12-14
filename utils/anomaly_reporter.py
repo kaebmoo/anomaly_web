@@ -421,6 +421,18 @@ class ExcelReporter:
 
         print(f"[Reporter]:    ✓ Peer Group Crosstab sheet created with {len(anomaly_map)} highlighted cells")
 
+    def add_join_summary_sheet(self, rows):
+        """ชีตสรุปการ join master: % match, key ที่ไม่พบ, checksum ก่อน/หลัง"""
+        print("[Reporter]: Adding Join_Summary sheet...")
+        df = pd.DataFrame(rows)
+        df.to_excel(self.writer, sheet_name='Join_Summary', index=False)
+        ws = self.writer.sheets['Join_Summary']
+        for i, col in enumerate(df.columns, 1):
+            ws.column_dimensions[get_column_letter(i)].width = 60 if col == 'UNMATCHED_SAMPLE' else 22
+            if col in ('CHECKSUM_BEFORE', 'CHECKSUM_AFTER'):
+                for cell in ws[get_column_letter(i)][1:]:
+                    cell.number_format = self.num_format
+
     def save(self):
         try:
             self.writer.close()

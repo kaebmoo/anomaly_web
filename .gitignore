@@ -12,6 +12,7 @@ uploads/*
 outputs/*
 raw/
 configs/*
+masters/*
 progress/*
 !uploads/_metadata.json.lock
 !outputs/_output_metadata.json.lock

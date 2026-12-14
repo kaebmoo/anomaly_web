@@ -18,6 +18,7 @@ class Config:
     UPLOAD_FOLDER = os.path.join(os.path.dirname(__file__), 'uploads')
     OUTPUT_FOLDER = os.path.join(os.path.dirname(__file__), 'outputs')
     CONFIG_FOLDER = os.path.join(os.path.dirname(__file__), 'configs')
+    MASTER_FOLDER = os.path.join(os.path.dirname(__file__), 'masters')
     MAX_CONTENT_LENGTH = int(os.environ.get('MAX_UPLOAD_MB', 2048)) * 1024 * 1024
     
     ALLOWED_EXTENSIONS = {'csv', 'xlsx', 'xlsm'}

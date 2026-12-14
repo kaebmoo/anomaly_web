@@ -161,9 +161,31 @@ class ConfigManager:
         if not config.get('audit_peer_group_by') and config.get('crosstab_dimensions'):
             config['audit_peer_group_by'] = config['crosstab_dimensions'].copy()
 
+        config['enrichments'] = self._normalize_enrichments(config.get('enrichments'))
+
         config.update(normalize_anomaly_settings(config))
 
         return config
+
+    @staticmethod
+    def _normalize_enrichments(value):
+        """enrichments ต้องเป็น list ของ {master_id, report_keys[], master_keys[], columns[]}; ตัดแถวที่ไม่ครบทิ้ง"""
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                value = []
+        result = []
+        for e in value if isinstance(value, list) else []:
+            if not isinstance(e, dict):
+                continue
+            item = {'master_id': str(e.get('master_id') or '').strip()}
+            for key in ('report_keys', 'master_keys', 'columns'):
+                v = e.get(key) or []
+                item[key] = [str(x).strip() for x in (v if isinstance(v, list) else [v]) if str(x).strip()]
+            if item['master_id'] and item['report_keys'] and item['columns']:
+                result.append(item)
+        return result
     
     def validate_config(self, config_data):
         """
@@ -231,6 +253,19 @@ class ConfigManager:
 
         if config_data.get('bad_date_policy') and config_data.get('bad_date_policy') not in BAD_DATE_POLICIES:
             errors.append("bad_date_policy is not supported")
+
+        for i, e in enumerate(config_data.get('enrichments') or [], 1):
+            if not isinstance(e, dict) or not e.get('master_id'):
+                errors.append(f"Master join #{i}: เลือก master")
+                continue
+            report_keys, master_keys = e.get('report_keys') or [], e.get('master_keys') or []
+            if not report_keys or len(report_keys) != len(master_keys):
+                errors.append(f"Master join #{i}: จับคู่ key ของรายงานกับ master ให้ครบทุกคู่")
+            outside = [k for k in report_keys if k not in dimensions]
+            if outside:
+                errors.append(f"Master join #{i}: key {', '.join(outside)} ต้องเป็นหนึ่งใน Crosstab Report Dimensions")
+            if not e.get('columns'):
+                errors.append(f"Master join #{i}: เลือกคอลัมน์ที่จะดึงจาก master อย่างน้อย 1 คอลัมน์")
         
         return {
             'valid': len(errors) == 0,

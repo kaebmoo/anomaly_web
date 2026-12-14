@@ -1,0 +1,114 @@
+<!-- anomaly_web/templates/masters.html -->
+{% extends "base.html" %}
+
+{% block title %}Master Data{% endblock %}
+
+{% block content %}
+<div class="container-fluid">
+    <div class="row mb-4">
+        <div class="col">
+            <h2><i class="bi bi-database text-primary"></i> Master Data</h2>
+            <p class="text-muted">
+                ไฟล์ master เช่น หน่วยงาน, product, GL ใช้เติมชื่อ/คำอธิบายให้รายงาน
+                (เลือก join ได้ในหน้ากำหนดค่า) การ join เพิ่มได้แค่คอลัมน์ ตัวเลขในรายงานไม่เปลี่ยน
+            </p>
+        </div>
+    </div>
+
+    <div class="card mb-4">
+        <div class="card-header bg-primary text-white"><h5 class="mb-0">อัพโหลด Master ใหม่</h5></div>
+        <div class="card-body">
+            <form id="masterForm" class="row g-3 align-items-end">
+                <div class="col-md-4">
+                    <label class="form-label" for="masterName">ชื่อ master</label>
+                    <input type="text" class="form-control" id="masterName" name="name" placeholder="เช่น Master หน่วยงาน">
+                </div>
+                <div class="col-md-5">
+                    <label class="form-label" for="masterFile">ไฟล์ (CSV / Excel) *</label>
+                    <input type="file" class="form-control" id="masterFile" name="file" accept=".csv,.xlsx,.xlsm" required>
+                </div>
+                <div class="col-md-3 d-grid">
+                    <button type="submit" class="btn btn-success" id="masterSubmit">
+                        <i class="bi bi-cloud-upload"></i> อัพโหลด
+                    </button>
+                </div>
+            </form>
+            <small class="text-muted d-block mt-2">
+                ต้องมีคอลัมน์ key (เช่น รหัสหน่วยงาน) และคอลัมน์คำอธิบาย แถวแรกเป็นชื่อคอลัมน์
+                ถ้าจะอัปเดต master ให้อัพโหลดไฟล์ใหม่แล้วเลือกตัวใหม่ในหน้ากำหนดค่า
+            </small>
+            <div id="masterError" class="alert alert-danger mt-3 d-none" role="alert"></div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header bg-light"><h6 class="mb-0">Master ที่มีอยู่ ({{ masters|length }})</h6></div>
+        <div class="card-body p-0">
+            {% if masters %}
+            <div class="table-responsive">
+                <table class="table table-hover mb-0 align-middle">
+                    <thead>
+                        <tr><th>ชื่อ</th><th>ไฟล์</th><th>คอลัมน์</th><th class="text-end">แถว</th><th>อัพโหลดเมื่อ</th><th></th></tr>
+                    </thead>
+                    <tbody>
+                        {% for m in masters %}
+                        <tr>
+                            <td><strong>{{ m.name }}</strong></td>
+                            <td class="small">{{ m.original_filename }}</td>
+                            <td class="small">{{ m.columns|join(', ') }}</td>
+                            <td class="text-end">{{ "{:,}".format(m.row_count) }}</td>
+                            <td class="small">{{ m.uploaded_at.replace('T', ' ') }}</td>
+                            <td class="text-end">
+                                <button class="btn btn-sm btn-outline-danger delete-master"
+                                        data-id="{{ m.master_id }}" data-name="{{ m.name }}"
+                                        aria-label="ลบ {{ m.name }}">
+                                    <i class="bi bi-trash"></i>
+                                </button>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <p class="text-muted text-center my-4">ยังไม่มี master</p>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+$(function() {
+    $('#masterForm').on('submit', function(e) {
+        e.preventDefault();
+        $('#masterError').addClass('d-none');
+        $('#masterSubmit').prop('disabled', true);
+        $.ajax({
+            url: '{{ url_for("upload_master") }}',
+            type: 'POST',
+            data: new FormData(this),
+            processData: false,
+            contentType: false,
+            success: function() { location.reload(); },
+            error: function(xhr) {
+                $('#masterError').text(xhr.responseJSON?.error || 'อัพโหลดไม่สำเร็จ').removeClass('d-none');
+                $('#masterSubmit').prop('disabled', false);
+            }
+        });
+    });
+
+    $('.delete-master').on('click', function() {
+        const id = $(this).data('id');
+        if (!confirm(`ลบ master "${$(this).data('name')}"?\nconfig ที่ใช้ master นี้อยู่จะต้องเลือก master ใหม่`)) return;
+        $.ajax({
+            url: '{{ url_for("delete_master", master_id="") }}' + id,
+            type: 'DELETE',
+            success: function() { location.reload(); },
+            error: function(xhr) { alert(xhr.responseJSON?.error || 'ลบไม่สำเร็จ'); }
+        });
+    });
+});
+</script>
+{% endblock %}

@@ -17,6 +17,7 @@ from utils.file_handler import FileHandler
 from utils.data_analyzer import DataAnalyzer
 from utils.config_manager import ConfigManager
 from utils.audit_runner import AuditRunner
+from utils.master_data import MasterStore, check_enrichment
 
 app = Flask(__name__)
 app.config.from_object('config.Config')
@@ -25,7 +26,8 @@ app.config.from_object('config.Config')
 file_handler = FileHandler(app.config['UPLOAD_FOLDER'], app.config['OUTPUT_FOLDER'])
 data_analyzer = DataAnalyzer()
 config_manager = ConfigManager(app.config['CONFIG_FOLDER'])
-audit_runner = AuditRunner(app.config['PROGRESS_FOLDER'])
+master_store = MasterStore(app.config['MASTER_FOLDER'])
+audit_runner = AuditRunner(app.config['PROGRESS_FOLDER'], master_store=master_store)
 
 # ============================================================================
 # HOME PAGE
@@ -209,7 +211,8 @@ def configure(file_id):
             file_info=file_info,
             analysis=analysis,
             saved_config=saved_config,
-            templates=templates
+            templates=templates,
+            masters=master_store.list()
         )
     
     # POST - Save configuration
@@ -250,6 +253,53 @@ def load_template(template_name):
         return jsonify(template)
     except Exception as e:
         return jsonify({'error': str(e)}), 404
+
+# ============================================================================
+# MASTER DATA (ใช้ join เติมคำอธิบายให้รายงาน)
+# ============================================================================
+
+@app.route('/masters')
+def masters():
+    """หน้าจัดการ master data"""
+    return render_template('masters.html', masters=master_store.list())
+
+@app.route('/api/masters', methods=['POST'])
+def upload_master():
+    """upload master ใหม่ (field: file, name)"""
+    file = request.files.get('file')
+    if not file or not file.filename:
+        return jsonify({'error': 'No file selected'}), 400
+    ext = file.filename.rsplit('.', 1)[-1].lower()
+    if ext not in app.config['ALLOWED_EXTENSIONS']:
+        return jsonify({'error': f'รองรับเฉพาะไฟล์ {", ".join(sorted(app.config["ALLOWED_EXTENSIONS"]))}'}), 400
+    try:
+        return jsonify(master_store.save(file, request.form.get('name', '')))
+    except Exception as e:
+        return jsonify({'error': f'อ่านไฟล์ master ไม่ได้: {e}'}), 400
+
+@app.route('/api/masters/<master_id>', methods=['DELETE'])
+def delete_master(master_id):
+    """ลบ master"""
+    if master_store.delete(master_id):
+        return jsonify({'success': True})
+    return jsonify({'error': 'Master not found'}), 404
+
+@app.route('/api/masters/check/<file_id>', methods=['POST'])
+def check_master_join(file_id):
+    """ตรวจก่อนรัน: % match ของ key และ key ซ้ำใน master"""
+    file_info = file_handler.get_file_info(file_id)
+    if not file_info:
+        return jsonify({'error': 'File not found'}), 404
+    enrichment = request.get_json() or {}
+    report_keys = enrichment.get('report_keys') or []
+    if not enrichment.get('master_id') or not report_keys or len(report_keys) != len(enrichment.get('master_keys') or []):
+        return jsonify({'error': 'เลือก master และจับคู่ key ให้ครบก่อน'}), 400
+    try:
+        # ponytail: อ่านเฉพาะคอลัมน์ key จากไฟล์ดิบ ไม่ผ่าน clean/date filter; % อาจต่างจากรายงานจริงเล็กน้อยถ้ามีแถวถูกตัด
+        df = read_any(file_info['filepath'], usecols=report_keys, dtype=str)
+        return jsonify(check_enrichment(df, enrichment, master_store))
+    except Exception as e:
+        return jsonify({'error': str(e)}), 400
 
 # ============================================================================
 # PROCESSING
@@ -437,5 +487,6 @@ if __name__ == '__main__':
     os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
     os.makedirs(app.config['OUTPUT_FOLDER'], exist_ok=True)
     os.makedirs(app.config['CONFIG_FOLDER'], exist_ok=True)
+    os.makedirs(app.config['MASTER_FOLDER'], exist_ok=True)
     
     app.run(debug=True, host='0.0.0.0', port=9000)

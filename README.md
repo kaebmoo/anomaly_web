@@ -26,7 +26,12 @@ Repository: https://github.com/kaebmoo/anomaly_web
 - Real-time progress tracking
 - Crosstab report พร้อมการทาสีตาม anomaly
 
-### 4. **Output Management**
+### 4. **Master Data Join**
+- Upload master เอง (หน่วยงาน, product, GL revenue/expense ฯลฯ) ระบบจำไว้ใช้ซ้ำ
+- เลือกว่าจะ join master ไหน ด้วย key ไหน และดึงคอลัมน์อะไรมาเติมในรายงาน
+- Join หลังคำนวณเสร็จ เพิ่มได้แค่คอลัมน์คำอธิบาย ตัวเลขไม่เปลี่ยน (มีชีต Join_Summary ยืนยัน)
+
+### 5. **Output Management**
 - Auto-generate filename พร้อม timestamp
 - Download Excel report
 - Browse & manage input/output files
@@ -57,7 +62,7 @@ pip install -r requirements.txt
 ```
 
 ### 4. Directories
-ไม่ต้องสร้างเอง แอปจะสร้าง `uploads/`, `outputs/`, `configs/`, `progress/` ให้อัตโนมัติตอนรันครั้งแรก โฟลเดอร์เหล่านี้อยู่ใน `.gitignore` แล้ว
+ไม่ต้องสร้างเอง แอปจะสร้าง `uploads/`, `outputs/`, `configs/`, `progress/`, `masters/` ให้อัตโนมัติตอนรันครั้งแรก โฟลเดอร์เหล่านี้อยู่ใน `.gitignore` แล้ว
 
 ## 🚀 การใช้งาน
 
@@ -98,7 +103,8 @@ python app.py
      - Rolling Window: 3-12 เดือน (default: 3)
      - Min History: 3-6 เดือน (default: 3)
 
-4. (Optional) บันทึก configuration เป็น template เพื่อใช้งานภายหลัง
+4. (Optional) เติมข้อมูลจาก Master ดูหัวข้อ [Master Data Join](#-master-data-join)
+5. (Optional) บันทึก configuration เป็น template เพื่อใช้งานภายหลัง
 
 #### **Step 3: Run Detection**
 1. กด "Run Anomaly Detection"
@@ -118,6 +124,7 @@ python app.py
    - **Full_Audit_Log (Time)**: รายละเอียด Time Series anomalies
    - **Full_Audit_Log (Peer)**: รายละเอียด Peer Group anomalies (ถ้ามี)
    - **Peer_Crosstab_Report**: Peer Group crosstab (ถ้ามี)
+   - **Join_Summary**: สรุปการ join master (ถ้าเลือก master ไว้)
 
 #### **Step 5: History & Re-run**
 1. เข้าหน้า "History"
@@ -126,6 +133,29 @@ python app.py
    - Re-run anomaly detection ด้วย config ใหม่
    - Download output files เก่า
    - ลบไฟล์ที่ไม่ต้องการ
+
+## 🔗 Master Data Join
+
+ใช้เติมชื่อ/คำอธิบายข้างรหัสในรายงาน เช่น ชื่อหน่วยงานข้าง `COST_CENTER` ชื่อ product ข้าง `PRODUCT_KEY`
+
+1. เมนู **Master Data** → upload ไฟล์ CSV/Excel (แถวแรกเป็นชื่อคอลัมน์ มี key + คอลัมน์คำอธิบาย) ทำครั้งเดียว ระบบจำไว้
+2. หน้ากำหนดค่า ส่วนที่ 5 **เติมข้อมูลจาก Master** → เลือก master, จับคู่คอลัมน์รายงานกับ key ใน master (หลายคู่ได้ ถ้า key มีหลายคอลัมน์), ติ๊กคอลัมน์ที่จะดึงมา
+3. กด **ตรวจสอบการจับคู่** เพื่อดู % ที่ match และตัวอย่าง key ที่ไม่พบ ก่อนรัน
+4. กด **เริ่มวิเคราะห์** ได้ไฟล์ Excel ใหม่ที่มีคอลัมน์ชื่อวางถัดจากคอลัมน์ key
+
+**ต้องรันใหม่** ไฟล์ Excel ที่ออกไปแล้วจะไม่ถูกแก้ ถ้าใช้ไฟล์ input และค่าตั้งเดิม ตัวเลขจะเท่ารายงานเดิมทุกช่อง
+
+**กติกาที่ทำให้ตัวเลขไม่เปลี่ยน**
+- Join หลังคำนวณ anomaly และทาสีเสร็จแล้ว เป็น left join แถวรายงานไม่หาย
+- Key ใน master ซ้ำแต่ค่าต่างกัน → ระบบหยุดและบอก key ที่ซ้ำ (แถวที่ซ้ำเป๊ะทุกคอลัมน์ตัดทิ้งให้เอง)
+- Key ทั้งสองฝั่งถูกตัดช่องว่าง และ `101.0` ถือเท่ากับ `101` ก่อนเทียบ (ไม่เติม 0 นำหน้า: `0101` ≠ `101`)
+- หลัง join ตรวจซ้ำว่าจำนวนแถวและผลรวมทุกคอลัมน์ตัวเลขเท่าเดิม ไม่เท่า → ไม่ออกรายงาน
+- Key ของรายงานต้องเป็นหนึ่งใน Crosstab Report Dimensions
+- แถวที่ไม่พบใน master แสดง `(ไม่พบใน master)`
+
+ชีต **Join_Summary** แสดงต่อชีต: master ที่ใช้, % match, key ที่ไม่พบ, checksum (ผลรวมทุกคอลัมน์ตัวเลข) ก่อน/หลัง join
+
+Join ใช้กับชีต Crosstab_Report และ Full_Audit_Log ทั้งสองแบบ ยังไม่รวม Peer_Crosstab_Report
 
 ## 📊 รูปแบบข้อมูลที่รองรับ
 
@@ -262,12 +292,14 @@ anomaly_web/
 │   ├── csv_io.py               # CSV/Excel reader (auto sep/encoding)
 │   ├── file_handler.py         # Upload/output file management
 │   ├── config_manager.py       # Saved configuration templates
+│   ├── master_data.py          # Master upload/store + join เติมคอลัมน์
 │   └── main_audit.py           # CLI รุ่นเก่า (ไม่ได้ใช้โดย web app)
 ├── templates/                  # HTML templates
 ├── static/                     # CSS, JS
 ├── uploads/                    # Input files   (ignored by git)
 ├── outputs/                    # Excel reports (ignored by git)
 ├── configs/                    # Saved configs (ignored by git)
+├── masters/                    # Master files  (ignored by git)
 └── progress/                   # Progress JSON (ignored by git)
 ```
 

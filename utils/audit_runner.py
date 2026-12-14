@@ -17,6 +17,7 @@ from .anomaly_engine import CrosstabGenerator, FullAuditEngine
 from .csv_io import read_any
 from .anomaly_reporter import ExcelReporter
 from .crosstab_converter import CrosstabConverter
+from .master_data import enrich
 from .data_cleaning import (
     apply_date_grain,
     apply_value_transform,
@@ -28,8 +29,9 @@ from .data_cleaning import (
 class AuditRunner:
     """รัน anomaly detection พร้อมติดตาม progress"""
     
-    def __init__(self, progress_folder):
+    def __init__(self, progress_folder, master_store=None):
         self.progress_folder = progress_folder
+        self.master_store = master_store
         os.makedirs(self.progress_folder, exist_ok=True)
     
     def run_audit(self, input_file, output_file, config, callback=None):
@@ -83,6 +85,7 @@ class AuditRunner:
             # ตัวแปรเก็บ Log
             df_ts_log = pd.DataFrame()
             df_peer_log = pd.DataFrame()
+            join_summary = []
             
             # Step 3: Run Time Series Analysis (30-50%)
             if config.get('run_time_series_analysis', False):
@@ -122,7 +125,7 @@ class AuditRunner:
                     'message': 'Generating Crosstab Report...'
                 }, callback)
                 
-                self._generate_crosstab_report(df_clean, df_ts_log, config, reporter)
+                join_summary += self._generate_crosstab_report(df_clean, df_ts_log, config, reporter)
                 
                 self._update_progress(file_id, {
                     'progress': 80
@@ -162,11 +165,13 @@ class AuditRunner:
                     date_col_name = config.get('date_col_name', '__date_col__')
                     target_col = config.get('target_col', 'VALUE')
                     audit_ts_dimensions = config.get('audit_ts_dimensions', [])
-                    
+                    df_ts_log, added, summary = self._enrich(df_ts_log, config, "Full_Audit_Log (Time)")
+                    join_summary += summary
+
                     reporter.add_audit_log_sheet(
                         df_ts_log, 
                         "Full_Audit_Log (Time)",
-                        cols_to_show=[date_col_name, 'ISSUE_DESC', target_col, 'COMPARED_WITH'] + audit_ts_dimensions
+                        cols_to_show=[date_col_name, 'ISSUE_DESC', target_col, 'COMPARED_WITH'] + audit_ts_dimensions + added
                     )
                 
                 # Peer Group Log
@@ -175,11 +180,13 @@ class AuditRunner:
                     target_col = config.get('target_col', 'VALUE')
                     audit_peer_group_by = config.get('audit_peer_group_by', [])
                     audit_peer_item_id = config.get('audit_peer_item_id', 'ITEM_ID')
-                    
+                    df_peer_log, added, summary = self._enrich(df_peer_log, config, "Full_Audit_Log (Peer)")
+                    join_summary += summary
+
                     reporter.add_audit_log_sheet(
                         df_peer_log, 
                         "Full_Audit_Log (Peer)",
-                        cols_to_show=[date_col_name, 'ISSUE_DESC', target_col, 'COMPARED_WITH'] + audit_peer_group_by + [audit_peer_item_id]
+                        cols_to_show=[date_col_name, 'ISSUE_DESC', target_col, 'COMPARED_WITH'] + audit_peer_group_by + [audit_peer_item_id] + added
                     )
                 
                 self._update_progress(file_id, {
@@ -193,6 +200,9 @@ class AuditRunner:
                 'message': 'Saving Excel report...'
             }, callback)
             
+            if join_summary:
+                reporter.add_join_summary_sheet(join_summary)
+
             reporter.save()
             
             # Complete
@@ -493,17 +503,30 @@ class AuditRunner:
             dimensions=config.get('crosstab_dimensions', [])
         )
         
+        # join master หลังคำนวณ anomaly เสร็จ: เติมคอลัมน์คำอธิบายอย่างเดียว ตัวเลขไม่เปลี่ยน
+        df_crosstab, added, summary = self._enrich(df_crosstab, config, 'Crosstab_Report')
+
         # ส่ง df_ts_log เข้าไปเพื่อช่วยทาสี Cell
         reporter.add_crosstab_sheet(
             df_report=df_crosstab,
             df_anomaly_log=df_ts_log,
-            dimensions=config.get('crosstab_dimensions', []),
+            dimensions=config.get('crosstab_dimensions', []) + added,
             date_col_name=config.get('date_col_name', '__date_col__'),
             date_cols_sorted=crosstab_gen.date_cols_sorted,
             min_history=config.get('crosstab_min_history', 3)
         )
         
         print(f"   ✓ Crosstab report generated")
+        return summary
+
+    def _enrich(self, df, config, label):
+        """join master ตาม config['enrichments'] -> (df, คอลัมน์ที่เพิ่ม, แถวสรุป)"""
+        enrichments = config.get('enrichments') or []
+        if not enrichments:
+            return df, [], []
+        if self.master_store is None:
+            raise RuntimeError('Config has enrichments but no master store is configured')
+        return enrich(df, enrichments, self.master_store, label=label)
     
     def _update_progress(self, file_id, progress_data, callback=None):
         """อัปเดต progress"""

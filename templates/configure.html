@@ -392,6 +392,27 @@
                     </div>
                 </div>
 
+                <!-- Master Join -->
+                <div class="card mb-3">
+                    <div class="card-header bg-secondary text-white">
+                        <h5 class="mb-0">5. เติมข้อมูลจาก Master (Optional)</h5>
+                    </div>
+                    <div class="card-body">
+                        <p class="small text-muted mb-3">
+                            Join หลังคำนวณเสร็จ เพื่อเติมชื่อ/คำอธิบาย เช่น ชื่อหน่วยงาน ชื่อ product ข้าง ๆ รหัส
+                            เพิ่มได้แค่คอลัมน์ ตัวเลขไม่เปลี่ยน (ระบบตรวจซ้ำและสรุปไว้ในชีต Join_Summary)
+                        </p>
+                        {% if masters %}
+                        <div id="enrichmentList"></div>
+                        <button type="button" class="btn btn-sm btn-outline-primary" id="addEnrichment">
+                            <i class="bi bi-plus-circle"></i> เพิ่ม master
+                        </button>
+                        {% else %}
+                        <p class="mb-0">ยังไม่มี master <a href="{{ url_for('masters') }}">อัพโหลด master</a> ก่อน</p>
+                        {% endif %}
+                    </div>
+                </div>
+
                 <!-- Save Buttons -->
                 <div class="card">
                     <div class="card-body">
@@ -539,6 +560,7 @@ $(document).ready(function() {
             config[this.name] = this.checked;
         });
 
+        config.enrichments = collectEnrichments();
         return config;
     }
 
@@ -546,7 +568,140 @@ $(document).ready(function() {
         return value === true || value === 1 || ['true', 'on', 'yes', '1'].includes(String(value).toLowerCase());
     }
 
+    // ---------- Master join ----------
+    const MASTERS = {{ masters|tojson }};
+    const masterById = Object.fromEntries(MASTERS.map(m => [m.master_id, m]));
+    let enrichments = {{ (saved_config.enrichments if saved_config and saved_config.enrichments else [])|tojson }};
+
+    function reportColumns() {
+        return $('select[name="crosstab_dimensions"]').val() || [];
+    }
+
+    function options(values, selected, placeholder) {
+        const head = placeholder ? `<option value="">${placeholder}</option>` : '';
+        // ค่าที่เลือกไว้แต่ไม่อยู่ในรายการ (เช่น เอา dimension ออก) ยังแสดงไว้ ให้ validation ฟ้อง
+        const all = selected && !values.includes(selected) ? [selected, ...values] : values;
+        return head + all.map(v => `<option value="${$('<div>').text(v).html()}" ${v === selected ? 'selected' : ''}>${$('<div>').text(v).html()}</option>`).join('');
+    }
+
+    function renderEnrichments() {
+        const list = $('#enrichmentList');
+        if (!list.length) return;
+        list.empty();
+        enrichments.forEach((e, i) => {
+            const master = masterById[e.master_id];
+            const masterCols = master ? master.columns : [];
+            const pairs = (e.report_keys.length ? e.report_keys : ['']).map((rk, j) => `
+                <div class="row g-2 mb-2 key-pair">
+                    <div class="col-5"><select class="form-select form-select-sm rk" aria-label="คอลัมน์รายงาน">${options(reportColumns(), rk, '-- คอลัมน์รายงาน --')}</select></div>
+                    <div class="col-1 text-center pt-1">=</div>
+                    <div class="col-5"><select class="form-select form-select-sm mk" aria-label="คอลัมน์ master">${options(masterCols, e.master_keys[j] || '', '-- key ใน master --')}</select></div>
+                    <div class="col-1"><button type="button" class="btn btn-sm btn-link text-danger remove-pair" aria-label="ลบคู่ key">&times;</button></div>
+                </div>`).join('');
+            const cols = masterCols.map(c => `
+                <label class="form-check form-check-inline small">
+                    <input class="form-check-input pick-col" type="checkbox" value="${$('<div>').text(c).html()}" ${e.columns.includes(c) ? 'checked' : ''}> ${$('<div>').text(c).html()}
+                </label>`).join('');
+            list.append(`
+                <div class="border rounded p-3 mb-3 enrichment" data-i="${i}">
+                    <div class="d-flex justify-content-between mb-2">
+                        <strong>Master #${i + 1}</strong>
+                        <button type="button" class="btn btn-sm btn-outline-danger remove-enrichment">ลบ</button>
+                    </div>
+                    <select class="form-select form-select-sm mb-2 pick-master" aria-label="เลือก master">
+                        <option value="">-- เลือก master --</option>
+                        ${MASTERS.map(m => `<option value="${m.master_id}" ${m.master_id === e.master_id ? 'selected' : ''}>${$('<div>').text(m.name).html()} (${m.row_count.toLocaleString()} แถว)</option>`).join('')}
+                    </select>
+                    ${e.master_id && !master ? '<div class="text-danger small mb-2">master ที่เคยเลือกถูกลบไปแล้ว กรุณาเลือกใหม่</div>' : ''}
+                    ${master ? `
+                    <div class="small text-muted mb-1">จับคู่ key (หลายคู่ได้ ถ้า key มีหลายคอลัมน์)</div>
+                    ${pairs}
+                    <button type="button" class="btn btn-sm btn-link add-pair px-0">+ เพิ่มคู่ key</button>
+                    <div class="small text-muted mt-2 mb-1">คอลัมน์ที่จะดึงมาใส่รายงาน</div>
+                    <div>${cols}</div>
+                    <button type="button" class="btn btn-sm btn-outline-secondary mt-2 check-enrichment">ตรวจสอบการจับคู่</button>
+                    <div class="check-result small mt-2"></div>` : ''}
+                </div>`);
+        });
+    }
+
+    function readEnrichment(box) {
+        const pairs = box.find('.key-pair').map(function() {
+            return { rk: $(this).find('.rk').val(), mk: $(this).find('.mk').val() };
+        }).get().filter(p => p.rk || p.mk);
+        return {
+            master_id: box.find('.pick-master').val() || '',
+            report_keys: pairs.map(p => p.rk),
+            master_keys: pairs.map(p => p.mk),
+            columns: box.find('.pick-col:checked').map(function() { return this.value; }).get(),
+        };
+    }
+
+    function syncEnrichments() {
+        enrichments = $('#enrichmentList .enrichment').map(function() { return readEnrichment($(this)); }).get();
+    }
+
+    function collectEnrichments() {
+        syncEnrichments();
+        return enrichments.filter(e => e.master_id);
+    }
+
+    $('#addEnrichment').on('click', function() {
+        syncEnrichments();
+        enrichments.push({ master_id: '', report_keys: [], master_keys: [], columns: [] });
+        renderEnrichments();
+    });
+    $('#enrichmentList')
+        .on('change', '.pick-master', function() {
+            syncEnrichments();
+            const e = enrichments[$(this).closest('.enrichment').data('i')];
+            e.master_keys = []; e.columns = [];
+            renderEnrichments();
+        })
+        .on('click', '.remove-enrichment', function() {
+            syncEnrichments();
+            enrichments.splice($(this).closest('.enrichment').data('i'), 1);
+            renderEnrichments();
+        })
+        .on('click', '.add-pair', function() {
+            syncEnrichments();
+            const e = enrichments[$(this).closest('.enrichment').data('i')];
+            if (!e.report_keys.length) { e.report_keys.push(''); e.master_keys.push(''); }
+            e.report_keys.push(''); e.master_keys.push('');
+            renderEnrichments();
+        })
+        .on('click', '.remove-pair', function() {
+            $(this).closest('.key-pair').remove();
+            syncEnrichments();
+            renderEnrichments();
+        })
+        .on('click', '.check-enrichment', function() {
+            const box = $(this).closest('.enrichment');
+            const out = box.find('.check-result').html('<span class="text-muted">กำลังตรวจ...</span>');
+            $.ajax({
+                url: '{{ url_for("check_master_join", file_id=file_info.file_id) }}',
+                type: 'POST',
+                contentType: 'application/json',
+                data: JSON.stringify(readEnrichment(box)),
+                success: function(r) {
+                    const cls = r.match_pct >= 99.99 ? 'text-success' : 'text-warning';
+                    const miss = r.unmatched_sample.length ? `<br>key ที่ไม่พบ (ตัวอย่าง): ${$('<div>').text(r.unmatched_sample.join(', ')).html()}` : '';
+                    out.html(`<span class="${cls}">match ${r.matched_keys.toLocaleString()} / ${r.distinct_keys.toLocaleString()} key (${r.match_pct}%)</span>${miss}`);
+                },
+                error: function(xhr) {
+                    out.html(`<span class="text-danger">${$('<div>').text(xhr.responseJSON?.error || 'ตรวจไม่สำเร็จ').html()}</span>`);
+                }
+            });
+        });
+    $('select[name="crosstab_dimensions"]').on('change', function() { syncEnrichments(); renderEnrichments(); });
+    renderEnrichments();
+
     function setFieldValue(key, value) {
+        if (key === 'enrichments') {
+            enrichments = Array.isArray(value) ? value : [];
+            renderEnrichments();
+            return;
+        }
         const input = $(`[name="${key}"]`);
         if (!input.length) return;
 

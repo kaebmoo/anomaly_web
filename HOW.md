@@ -229,11 +229,35 @@ df_clean (ข้อมูลที่ทำความสะอาดแล้�
    │            ├─ CrosstabGenerator  → เรียกกติกาข้อ 1 กับงวดล่าสุด  → ANOMALY_STATUS
    │            └─ reporter ทาสีทุกช่อง → เรียกกติกาข้อ 1 ซ้ำทีละช่อง (expanding window)
    │
-   └─ Step 6  Peer Crosstab sheet   (จาก df_peer_log)
+   ├─ Step 6  Peer Crosstab sheet   (จาก df_peer_log)
+   │
+   └─ Join master (ถ้าตั้งค่าไว้)  เติมคอลัมน์คำอธิบายให้ crosstab ก่อนเขียน sheet
+                                   และให้ audit log ก่อนเขียน log sheet → สรุปใน Join_Summary
 ```
 
 - ทุก step **เป็นอิสระต่อกัน** ผลของ step ก่อนไม่ได้ป้อนเข้า step ถัดไป ปิดข้อ 3 ทิ้ง ข้อ 2 ก็ให้ผลเหมือนเดิม
 - `df_ts_log` ถูกส่งเข้า `add_crosstab_sheet` พร้อมคอมเมนต์ว่า "เพื่อช่วยทาสี" แต่ในฟังก์ชันไม่ได้ใช้พารามิเตอร์นั้นเลย สีในตาราง crosstab มาจากการคำนวณกติกาข้อ 1 ใหม่ทั้งหมด จึงอาจไม่ตรงกับ log ของข้อ 3
+
+## Join master ([master_data.py](utils/master_data.py))
+
+Join ไม่ใช่ขั้นตอนตรวจจับ เป็นแค่การเติมคอลัมน์ชื่อให้อ่านง่าย มันเกิด **หลัง** ตัวเลขและสถานะ anomaly ถูกคำนวณครบแล้ว จึงเปลี่ยนผลการตรวจไม่ได้
+
+```
+df_crosstab (คำนวณ + ANOMALY_STATUS เสร็จแล้ว)
+   │
+   ├─ normalize key ทั้งสองฝั่ง   strip, 101.0 → 101
+   ├─ ตรวจ master                 key ซ้ำแต่ค่าต่าง → หยุด
+   ├─ left join (validate='many_to_one')
+   ├─ วางคอลัมน์ใหม่ถัดจาก key ตัวสุดท้าย
+   └─ assert จำนวนแถว + ผลรวมทุกคอลัมน์ตัวเลข เท่าก่อน join  → ไม่เท่า = raise
+   │
+   ▼
+add_crosstab_sheet  (การทาสีคำนวณจากคอลัมน์งวด ไม่ได้อ่านคอลัมน์ที่ join เข้ามา)
+```
+
+- คอลัมน์ที่ join มานับรวมใน `dimensions` ตอนเขียน sheet เพื่อให้ freeze pane ครอบคอลัมน์ชื่อด้วย
+- Master อ่านเป็น string ทั้งหมด คอลัมน์ใหม่จึงไม่ถูกนับในผลรวมตัวเลข
+- ชื่อคอลัมน์ชนของเดิม → ต่อท้ายด้วยชื่อ master เช่น `COST_CENTER_หน่วยงาน`
 
 ## พารามิเตอร์ที่ปรับได้ ([anomaly_settings.py](utils/anomaly_settings.py))
 
