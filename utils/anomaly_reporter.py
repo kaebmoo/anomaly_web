@@ -150,7 +150,8 @@ class ExcelReporter:
         """
         start_row = ws.max_row + 4
 
-        cell_header = ws.cell(row=start_row, column=3, value="คำอธิบายความหมายสี (Color Legend)")
+        # ponytail: column 1 sits inside the frozen pane, so the legend stays visible however far the sheet is scrolled right
+        cell_header = ws.cell(row=start_row, column=1, value="คำอธิบายความหมายสี (Color Legend)")
         cell_header.font = self.font_bold
 
         if legend_type == 'peer':
@@ -175,14 +176,12 @@ class ExcelReporter:
         for i, (key, desc) in enumerate(legend_data):
             r = start_row + 1 + i
 
-            c_color = ws.cell(row=r, column=3, value="     ")
+            c_desc = ws.cell(row=r, column=1, value=desc)
+            c_desc.alignment = Alignment(horizontal='left', wrap_text=True)
             if key in self.styles:
-                c_color.fill = self.styles[key]
+                c_desc.fill = self.styles[key]
                 if key == "Negative_Value":
-                    c_color.font = self.font_negative
-
-            c_desc = ws.cell(row=r, column=4, value=desc)
-            c_desc.alignment = Alignment(horizontal='left')
+                    c_desc.font = self.font_negative
 
         print(f"[Reporter]:    ✓ Added Color Legend ({legend_type}) at row {start_row}")
 
